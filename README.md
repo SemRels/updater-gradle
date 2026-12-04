@@ -52,8 +52,9 @@ Every option can be set as an entry under `args` in `.semrel.yaml`. semrel passe
 
 | Argument | Environment variable | Required | Description | Default |
 | --- | --- | --- | --- | --- |
-| `file` | `SEMREL_PLUGIN_FILE` | Optional | Path to the Gradle properties file to update. | gradle.properties |
-| `key` | `SEMREL_PLUGIN_KEY` | Optional | Property key that stores the version. | version |
+| `file` | `SEMREL_PLUGIN_FILE` | Optional | Path to `gradle.properties` or a Gradle build file. | build.gradle |
+| `key` | `SEMREL_PLUGIN_KEY` | Optional | Property key that stores the version in `gradle.properties`. | version |
+| `snapshot` | `SEMREL_PLUGIN_SNAPSHOT` | Optional | When `true`, append `-SNAPSHOT` unless already present. | false |
 
 ## `SEMREL_*` release context used
 
@@ -65,7 +66,7 @@ Every option can be set as an entry under `args` in `.semrel.yaml`. semrel passe
 
 ## Example behavior
 
-The plugin updates the configured Gradle property to the new version and logs the file change.
+In `gradle.properties`, the configured key must occur exactly once. In `build.gradle` and `build.gradle.kts`, the plugin updates literal `version = "..."` assignments at project level or directly inside `allprojects` and `subprojects`; nested dependency and publication versions are untouched. Dynamic version expressions, unsupported slash expressions, and missing project declarations cause an error. For other build-script layouts, use a shared `gradle.properties` or an explicit replacement rule. Only the selected file is changed.
 
 ## License
 
