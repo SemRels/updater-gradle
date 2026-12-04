@@ -99,3 +99,37 @@ func TestRunRequiresVersion(t *testing.T) {
 		t.Fatalf("stderr = %q", stderr.String())
 	}
 }
+
+func TestRunCustomProperty(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "gradle.properties")
+	if err := os.WriteFile(file, []byte("version=9.0\nreleaseVersion=1.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"SEMREL_VERSION": "2.0", "SEMREL_PLUGIN_FILE": file, "SEMREL_PLUGIN_KEY": "releaseVersion"}
+	var stdout, stderr bytes.Buffer
+	if code := run(&stdout, &stderr, func(key string) string { return env[key] }); code != 0 {
+		t.Fatalf("run() code = %d stderr = %s", code, stderr.String())
+	}
+	got, err := os.ReadFile(file)
+	if err != nil || string(got) != "version=9.0\nreleaseVersion=2.0\n" {
+		t.Fatalf("file = %q, err = %v", got, err)
+	}
+}
+
+func TestRunSnapshot(t *testing.T) {
+	for _, version := range []string{"2.0", "2.0-SNAPSHOT"} {
+		file := filepath.Join(t.TempDir(), "gradle.properties")
+		if err := os.WriteFile(file, []byte("version=1.0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		env := map[string]string{"SEMREL_VERSION": version, "SEMREL_PLUGIN_FILE": file, "SEMREL_PLUGIN_SNAPSHOT": "true"}
+		var stdout, stderr bytes.Buffer
+		if code := run(&stdout, &stderr, func(key string) string { return env[key] }); code != 0 {
+			t.Fatalf("run() code = %d stderr = %s", code, stderr.String())
+		}
+		got, err := os.ReadFile(file)
+		if err != nil || string(got) != "version=2.0-SNAPSHOT\n" {
+			t.Fatalf("file = %q, err = %v", got, err)
+		}
+	}
+}
