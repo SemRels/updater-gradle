@@ -30,14 +30,26 @@ func run(stdout, stderr io.Writer, getenv func(string) string) int {
 		return 1
 	}
 	version = strings.TrimPrefix(version, "v")
+	snapshot := getenv("SEMREL_PLUGIN_SNAPSHOT")
+	if snapshot != "" && snapshot != "true" && snapshot != "false" {
+		_, _ = fmt.Fprintln(stderr, "updater-gradle: SEMREL_PLUGIN_SNAPSHOT must be true or false")
+		return 1
+	}
+	if snapshot == "true" && !strings.HasSuffix(version, "-SNAPSHOT") {
+		version += "-SNAPSHOT"
+	}
 
 	file := getenv("SEMREL_PLUGIN_FILE")
 	if file == "" {
 		file = "build.gradle"
 	}
+	updater := plugin.NewUpdater()
+	if key := getenv("SEMREL_PLUGIN_KEY"); key != "" {
+		updater.PropertyKey = key
+	}
 
 	if getenv("SEMREL_DRY_RUN") == "true" || getenv("SEMREL_DRY_RUN") == "1" || getenv("SEMREL_PLUGIN_DRY_RUN") == "true" {
-		diff, err := plugin.NewUpdater().Preview(file, version)
+		diff, err := updater.Preview(file, version)
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, "updater-gradle:", err)
 			return 1
@@ -51,7 +63,7 @@ func run(stdout, stderr io.Writer, getenv func(string) string) int {
 		return 0
 	}
 
-	if err := plugin.NewUpdater().Update(file, version); err != nil {
+	if err := updater.Update(file, version); err != nil {
 		_, _ = fmt.Fprintln(stderr, "updater-gradle:", err)
 		return 1
 	}

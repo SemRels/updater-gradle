@@ -75,9 +75,16 @@ func TestUpdaterPreviewBuildGradle(t *testing.T) {
 func TestUpdaterUpdateGradleProperties(t *testing.T) {
 	t.Parallel()
 
-	updated, changed := replace("gradle.properties", "version=1.2.3\n", "1.3.0")
-	if !changed || !strings.Contains(updated, "version=1.3.0") {
-		t.Fatalf("replace() = %q changed=%v", updated, changed)
+	path := filepath.Join(t.TempDir(), "gradle.properties")
+	if err := os.WriteFile(path, []byte("version=1.2.3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewUpdater().Update(path, "1.3.0"); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := os.ReadFile(path)
+	if err != nil || string(updated) != "version=1.3.0\n" {
+		t.Fatalf("updated = %q, err = %v", updated, err)
 	}
 }
 
@@ -93,8 +100,66 @@ func TestUpdaterMissingFile(t *testing.T) {
 func TestUpdaterMissingVersion(t *testing.T) {
 	t.Parallel()
 
-	_, changed := replace("build.gradle", "plugins {}\n", "1.3.0")
-	if changed {
+	_, err := updateBuild("plugins {}\n", "1.3.0")
+	if err == nil {
 		t.Fatal("expected no replacement")
+	}
+}
+
+func TestBuildVersionScopes(t *testing.T) {
+	input := `version = "1.0"
+// { an unrelated comment
+def text = """{ not a block
+still text }"""
+allprojects {
+    version = '1.0'
+    dependencies {
+        version = "3.0"
+    }
+}
+publishing {
+    publications {
+        version = "9.0"
+    }
+}
+`
+	want := strings.Replace(input, `version = "1.0"`, `version = "2.0"`, 1)
+	want = strings.Replace(want, `version = '1.0'`, `version = '2.0'`, 1)
+	got, err := updateBuild(input, "2.0")
+	if err != nil || got != want {
+		t.Fatalf("got %q, want %q, err = %v", got, want, err)
+	}
+}
+
+func TestBuildVersionRejectsAmbiguousSyntax(t *testing.T) {
+	for _, input := range []string{
+		"dependencies {\n  version = \"1.0\"\n}\n",
+		"version = \"${revision}\"\n",
+		"version = \"1.0\"\ndef expr = /{}/\n",
+	} {
+		if _, err := updateBuild(input, "2.0"); err == nil {
+			t.Errorf("expected error for %q", input)
+		}
+	}
+}
+
+func TestCustomGradleProperty(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gradle.properties")
+	input := "version=9.0\nreleaseVersion: 1.0\n"
+	if err := os.WriteFile(path, []byte(input), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	updater := NewUpdater()
+	updater.PropertyKey = "releaseVersion"
+	diff, err := updater.Preview(path, "2.0")
+	if err != nil || !strings.Contains(diff, "+releaseVersion: 2.0") {
+		t.Fatalf("diff = %q, err = %v", diff, err)
+	}
+	if err := updater.Update(path, "2.0"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != "version=9.0\nreleaseVersion: 2.0\n" {
+		t.Fatalf("file = %q, err = %v", data, err)
 	}
 }

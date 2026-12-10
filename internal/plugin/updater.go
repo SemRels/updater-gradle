@@ -10,61 +10,164 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 )
 
-var buildPattern = regexp.MustCompile(`(?m)^(\s*version\s*=\s*['"])[^'"]*(['"].*)$`)
-var propertiesPattern = regexp.MustCompile(`(?m)^(\s*version\s*=\s*).*$`)
+var buildPattern = regexp.MustCompile(`^[ \t]*(?:project\.)?version[ \t]*=[ \t]*(['"])([^'"\r\n]*)(['"])[ \t]*(?://[^\r\n]*)?\r?$`)
+var sharedScopePattern = regexp.MustCompile(`^(allprojects|subprojects)([ \t]*\([ \t]*\))?[ \t]*$`)
+var propertyKeyPattern = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
 
 // Updater updates Gradle build files.
-type Updater struct{}
-
-// NewUpdater creates an updater.
-func NewUpdater() *Updater {
-	return &Updater{}
+type Updater struct {
+	PropertyKey string
 }
 
-// Preview computes the unified diff for updating the version declaration in a Gradle file without modifying it.
+func NewUpdater() *Updater { return &Updater{PropertyKey: "version"} }
+
 func (u *Updater) Preview(path, version string) (string, error) {
-	data, err := os.ReadFile(path)
+	before, after, err := u.prepare(path, version)
 	if err != nil {
-		return "", fmt.Errorf("read %s: %w", path, err)
+		return "", err
 	}
-
-	updated, changed := replace(path, string(data), version)
-	if !changed {
-		return "", fmt.Errorf("version declaration not found in %s", path)
-	}
-
-	return UnifiedDiff(path, string(data), updated), nil
+	return UnifiedDiff(path, before, after), nil
 }
 
-// Update rewrites the version declaration in a Gradle file.
 func (u *Updater) Update(path, version string) error {
-	data, err := os.ReadFile(path)
+	_, updated, err := u.prepare(path, version)
 	if err != nil {
-		return fmt.Errorf("read %s: %w", path, err)
+		return err
 	}
-
-	updated, changed := replace(path, string(data), version)
-	if !changed {
-		return fmt.Errorf("version declaration not found in %s", path)
-	}
-
 	if err := os.WriteFile(path, []byte(updated), 0o644); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil
 }
 
-func replace(path, content, version string) (string, bool) {
+func (u *Updater) prepare(path, version string) (string, string, error) {
+	if version == "" || strings.ContainsAny(version, "'\"$\\\r\n") {
+		return "", "", fmt.Errorf("invalid Gradle version %q", version)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", "", fmt.Errorf("read %s: %w", path, err)
+	}
+	content := string(data)
 	if filepath.Base(path) == "gradle.properties" {
-		if !propertiesPattern.MatchString(content) {
-			return "", false
+		if !propertyKeyPattern.MatchString(u.PropertyKey) {
+			return "", "", fmt.Errorf("invalid Gradle property key %q", u.PropertyKey)
 		}
-		return propertiesPattern.ReplaceAllString(content, `${1}`+version), true
+		pattern := regexp.MustCompile(`(?m)^([ \t]*` + regexp.QuoteMeta(u.PropertyKey) + `[ \t]*[=:][ \t]*)[^\r\n]*`)
+		matches := pattern.FindAllStringSubmatchIndex(content, -1)
+		if len(matches) != 1 {
+			return "", "", fmt.Errorf("expected exactly one %q property in %s, found %d", u.PropertyKey, path, len(matches))
+		}
+		m := matches[0]
+		return content, content[:m[3]] + version + content[m[1]:], nil
 	}
-	if !buildPattern.MatchString(content) {
-		return "", false
+	updated, err := updateBuild(content, version)
+	if err != nil {
+		return "", "", fmt.Errorf("update %s: %w", path, err)
 	}
-	return buildPattern.ReplaceAllString(content, `${1}`+version+`${2}`), true
+	return content, updated, nil
+}
+
+type buildEdit struct{ start, end int }
+
+// updateBuild limits edits to project-level and direct shared project scopes.
+// Unsupported slashy expressions are rejected rather than guessed.
+func updateBuild(content, version string) (string, error) {
+	var scopes []string
+	var edits []buildEdit
+	var quote byte
+	triple, blockComment, escaped := false, false, false
+	offset := 0
+	for _, line := range strings.SplitAfter(content, "\n") {
+		if quote == 0 && !blockComment && (len(scopes) == 0 || len(scopes) == 1 && scopes[0] == "shared") {
+			match := buildPattern.FindStringSubmatchIndex(strings.TrimSuffix(line, "\n"))
+			if match != nil {
+				if line[match[2]] != line[match[6]] || strings.Contains(line[match[4]:match[5]], "$") {
+					return "", fmt.Errorf("unsupported version declaration on line %d", strings.Count(content[:offset], "\n")+1)
+				}
+				edits = append(edits, buildEdit{offset + match[4], offset + match[5]})
+			}
+		}
+		var code strings.Builder
+		for i := 0; i < len(line); i++ {
+			c := line[i]
+			if blockComment {
+				if c == '*' && i+1 < len(line) && line[i+1] == '/' {
+					blockComment = false
+					i++
+				}
+				continue
+			}
+			if quote != 0 {
+				if triple {
+					if i+2 < len(line) && c == quote && line[i+1] == quote && line[i+2] == quote {
+						quote = 0
+						triple = false
+						i += 2
+					}
+				} else if escaped {
+					escaped = false
+				} else if c == '\\' {
+					escaped = true
+				} else if c == quote {
+					quote = 0
+				}
+				continue
+			}
+			if c == '/' && i+1 < len(line) {
+				switch line[i+1] {
+				case '/':
+					i = len(line)
+					continue
+				case '*':
+					blockComment = true
+					i++
+					continue
+				default:
+					return "", fmt.Errorf("unsupported slash expression on line %d", strings.Count(content[:offset], "\n")+1)
+				}
+			}
+			switch c {
+			case '\'', '"':
+				quote = c
+				triple = i+2 < len(line) && line[i+1] == c && line[i+2] == c
+				if triple {
+					i += 2
+				}
+			case '{':
+				scope := ""
+				if len(scopes) == 0 && sharedScopePattern.MatchString(strings.TrimSpace(code.String())) {
+					scope = "shared"
+				}
+				scopes = append(scopes, scope)
+				code.Reset()
+			case '}':
+				if len(scopes) == 0 {
+					return "", fmt.Errorf("unbalanced closing brace")
+				}
+				scopes = scopes[:len(scopes)-1]
+				code.Reset()
+			default:
+				code.WriteByte(c)
+			}
+		}
+		if quote != 0 && !triple {
+			return "", fmt.Errorf("unterminated string on line %d", strings.Count(content[:offset], "\n")+1)
+		}
+		offset += len(line)
+	}
+	if quote != 0 || blockComment || len(scopes) != 0 {
+		return "", fmt.Errorf("unterminated string, comment, or block")
+	}
+	if len(edits) == 0 {
+		return "", fmt.Errorf("project version declaration not found")
+	}
+	for i := len(edits) - 1; i >= 0; i-- {
+		e := edits[i]
+		content = content[:e.start] + version + content[e.end:]
+	}
+	return content, nil
 }
