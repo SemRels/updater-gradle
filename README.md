@@ -8,7 +8,13 @@
 
 Updates a Gradle version property.
 
-This plugin is distributed as the standalone Go binary `semrel-plugin-updater-gradle`. Semrel executes the binary as a subprocess, provides plugin configuration through `SEMREL_PLUGIN_*` environment variables, provides release context through `SEMREL_*` environment variables, reads standard output, and treats exit code `0` as success and any non-zero exit code as failure. Install the binary in `~/.semrel/plugins/` or anywhere on your `$PATH`.
+This plugin is distributed as the standalone Go binary
+`semrel-plugin-updater-gradle`. Semrel executes the binary as a subprocess,
+provides plugin configuration through `SEMREL_PLUGIN_*` environment variables,
+provides release context through `SEMREL_*` environment variables, reads
+standard output, and treats exit code `0` as success and any non-zero exit code
+as failure. Install the binary in `~/.semrel/plugins/` or anywhere on your
+`$PATH`.
 
 ## Installation
 
@@ -20,13 +26,15 @@ go install github.com/SemRels/updater-gradle/cmd/plugin@latest
 
 ### Docker
 
-Pre-built, multi-platform images (linux/amd64, linux/arm64) are published to the GitHub Container Registry on every release:
+Pre-built, multi-platform images (linux/amd64, linux/arm64) are published to the
+GitHub Container Registry on every release:
 
 ```bash
 docker pull ghcr.io/semrels/updater-gradle:latest
 ```
 
-Images are signed with [cosign](https://github.com/sigstore/cosign) and include a full SBOM attestation. Verify the signature:
+Images are signed with [cosign](https://github.com/sigstore/cosign) and include
+a full SBOM attestation. Verify the signature:
 
 ```bash
 cosign verify ghcr.io/semrels/updater-gradle:latest \
@@ -48,7 +56,10 @@ plugins:
 
 ## Options
 
-Every option can be set as an entry under `args` in `.semrel.yaml`. semrel passes each entry to the plugin as the environment variable shown in the table, so you can also set that variable directly (for example in your CI environment) instead of using `args`.
+Every option can be set as an entry under `args` in `.semrel.yaml`. semrel
+passes each entry to the plugin as the environment variable shown in the table,
+so you can also set that variable directly (for example in your CI environment)
+instead of using `args`.
 
 | Argument | Environment variable | Required | Description | Default |
 | --- | --- | --- | --- | --- |
@@ -66,7 +77,14 @@ Every option can be set as an entry under `args` in `.semrel.yaml`. semrel passe
 
 ## Example behavior
 
-In `gradle.properties`, the configured key must occur exactly once. In `build.gradle` and `build.gradle.kts`, the plugin updates literal `version = "..."` assignments at project level or directly inside `allprojects` and `subprojects`; nested dependency and publication versions are untouched. Dynamic version expressions, unsupported slash expressions, and missing project declarations cause an error. For other build-script layouts, use a shared `gradle.properties` or an explicit replacement rule. Only the selected file is changed.
+In `gradle.properties`, the configured key must occur exactly once. In
+`build.gradle` and `build.gradle.kts`, the plugin updates literal
+`version = "..."` assignments at project level or directly inside `allprojects`
+and `subprojects`; nested dependency and publication versions are untouched.
+Dynamic version expressions, unsupported slash expressions, and missing project
+declarations cause an error. For other build-script layouts, use a shared
+`gradle.properties` or an explicit replacement rule. Only the selected file is
+changed.
 
 ## License
 
