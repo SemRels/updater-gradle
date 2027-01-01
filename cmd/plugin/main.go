@@ -10,13 +10,26 @@ import (
 	"os"
 	"strings"
 
+	"github.com/SemRels/semrel-api/sdk"
 	plugin "github.com/SemRels/updater-gradle/internal/plugin"
 )
 
-const pluginSchemaVersion = 1
+const (
+	pluginName          = "updater-gradle"
+	pluginSchemaVersion = 1
+)
+
+// version is set at build time via -ldflags "-X main.version=...".
+var version = "dev"
 
 func main() {
-	os.Exit(run(os.Stdout, os.Stderr, os.Getenv))
+	sdk.Serve(sdk.Plugin{
+		Name:           pluginName,
+		Version:        version,
+		SchemaVersion:  pluginSchemaVersion,
+		SupportsDryRun: true,
+		Updater:        &updaterServer{stderr: os.Stderr},
+	})
 }
 
 func run(stdout, stderr io.Writer, getenv func(string) string) int {
@@ -39,10 +52,7 @@ func run(stdout, stderr io.Writer, getenv func(string) string) int {
 		version += "-SNAPSHOT"
 	}
 
-	file := getenv("SEMREL_PLUGIN_FILE")
-	if file == "" {
-		file = "build.gradle"
-	}
+	file := targetFile(getenv)
 	updater := plugin.NewUpdater()
 	if key := getenv("SEMREL_PLUGIN_KEY"); key != "" {
 		updater.PropertyKey = key
@@ -70,4 +80,11 @@ func run(stdout, stderr io.Writer, getenv func(string) string) int {
 
 	_, _ = fmt.Fprintf(stdout, "updater-gradle: updated %s to version %s\n", file, version)
 	return 0
+}
+
+func targetFile(getenv func(string) string) string {
+	if file := getenv("SEMREL_PLUGIN_FILE"); file != "" {
+		return file
+	}
+	return "build.gradle"
 }
